@@ -3,6 +3,7 @@ import time
 from nexus.core.llm import LLM
 from nexus.core.memory import Memory
 from nexus.core.config import Config
+from nexus.core.router import ToolRouter
 
 
 class Agent:
@@ -14,6 +15,7 @@ class Agent:
         self._tools = {}
         self._skills = {}
         self._callbacks = {"on_think": None, "on_response": None, "on_tool": None}
+        self._router = None
 
     def start(self):
         """Initialize LLM (safe to call multiple times)."""
@@ -32,6 +34,7 @@ class Agent:
     def register_tool(self, name: str, tool):
         """Register a tool."""
         self._tools[name] = tool
+        self._router = ToolRouter(self._tools)  # Rebuild router
 
     def register_skill(self, name: str, skill):
         """Register a skill."""
@@ -41,14 +44,57 @@ class Agent:
         """Process user message and return response."""
         self.memory.add_message("user", message, session_id)
 
-        # Build context from history
+        # Try tool routing first (for small models that can't do function calling)
+        if self._router:
+            route = self._router.route(message)
+            if route:
+                tool_name, params = route
+                if self._callbacks.get("on_tool"):
+                    self._callbacks["on_tool"](tool_name, params)
+
+                # Handle file write with content from user message
+                if tool_name == "file" and params.get("action") == "write" and not params.get("content"):
+                    # Try to extract content from the message
+                    content_match = message.split("содержимое")[-1].strip() if "содержимое" in message else ""
+                    if content_match:
+                        params["content"] = content_match
+                    else:
+                        params["content"] = f"Created by NEXUS for: {message[:50]}"
+
+                result = self.run_tool(tool_name, **params)
+
+                # Format response
+                if result.get("status") == "ok":
+                    if "content" in result:
+                        response = f"[{tool_name}] {result['content'][:200]}"
+                    elif "items" in result:
+                        items = result["items"]
+                        response = f"[{tool_name}] Найдено {len(items)} элементов:\n"
+                        for item in items[:10]:
+                            prefix = "📁" if item.get("is_dir") else "📄"
+                            response += f"  {prefix} {item['name']}\n"
+                    elif "stdout" in result:
+                        response = f"[{tool_name}] {result['stdout'][:200]}"
+                    elif "processes" in result:
+                        procs = result["processes"]
+                        response = f"[{tool_name}] Топ процессов:\n"
+                        for p in procs[:5]:
+                            response += f"  {p['name']}: CPU {p.get('cpu_percent', 0)}%\n"
+                    else:
+                        response = f"[{tool_name}] {result.get('message', 'Выполнено')}"
+                else:
+                    response = f"[{tool_name}] Ошибка: {result.get('error', 'Unknown')}"
+
+                self.memory.add_message("assistant", response, session_id)
+                if self._callbacks.get("on_response"):
+                    self._callbacks["on_response"](response)
+                return response
+
+        # Fall back to LLM
         history = self.memory.get_history(session_id, limit=20)
         messages = [{"role": h["role"], "content": h["content"]} for h in history]
-
-        # Ensure proper role alternation (Gemma requires user/assistant/user/assistant)
         messages = self._fix_role_alternation(messages)
 
-        # Add system prompt
         tools_desc = "\n".join([f"- {name}: {getattr(t, 'description', '')}" for name, t in self._tools.items()])
         system = f"""You are NEXUS — an AI assistant.
 You help with files, code, system tasks, and smart home.
@@ -57,7 +103,6 @@ Be concise and helpful."""
 
         messages.insert(0, {"role": "system", "content": system})
 
-        # Get response
         if self._callbacks.get("on_think"):
             self._callbacks["on_think"]()
 
