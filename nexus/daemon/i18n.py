@@ -13,6 +13,10 @@ LANGUAGES = {
         "input_placeholder": "Спросите что-нибудь...",
         "no_model": "Модель не найдена",
         "loading": "Загрузка модели...",
+        "save": "Сохранить",
+        "cancel": "Отмена",
+        "language": "Язык",
+        "terminal": "Терминал",
     },
     "en": {
         "app_name": "NEXUS",
@@ -26,6 +30,10 @@ LANGUAGES = {
         "input_placeholder": "Ask something...",
         "no_model": "Model not found",
         "loading": "Loading model...",
+        "save": "Save",
+        "cancel": "Cancel",
+        "language": "Language",
+        "terminal": "Terminal",
     },
     "zh": {
         "app_name": "NEXUS",
@@ -39,6 +47,10 @@ LANGUAGES = {
         "input_placeholder": "问点什么...",
         "no_model": "未找到模型",
         "loading": "加载模型中...",
+        "save": "保存",
+        "cancel": "取消",
+        "language": "语言",
+        "terminal": "终端",
     },
 }
 
@@ -57,3 +69,7 @@ def set_lang(lang: str):
 
 def get_lang() -> str:
     return _current
+
+
+def get_langs() -> dict:
+    return {"ru": "Русский", "en": "English", "zh": "中文"}

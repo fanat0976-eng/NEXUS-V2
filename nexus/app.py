@@ -12,8 +12,11 @@ from nexus.core.config import Config
 from nexus.tools.file_tools import FileTools
 from nexus.tools.bash_tool import BashTool
 from nexus.tools.system_tool import SystemTool
+from nexus.tools.browser_tool import BrowserTool
+from nexus.tools.smart_home import SmartHomeTool
 from nexus.ui.widget import FloatingWidget
 from nexus.ui.hud import TerminalHUD
+from nexus.ui.hotkey import HotkeyManager
 from nexus.daemon.i18n import t, set_lang
 
 PID_FILE = Path.home() / ".nexus" / "nexus.pid"
@@ -72,10 +75,13 @@ class NexusApp:
         self.agent.register_tool("file", FileTools())
         self.agent.register_tool("bash", BashTool())
         self.agent.register_tool("system", SystemTool())
+        self.agent.register_tool("browser", BrowserTool())
+        self.agent.register_tool("smart_home", SmartHomeTool())
 
         self.widget = None
         self.hud = None
         self.tray = None
+        self.hotkey = HotkeyManager()
 
     def run(self):
         kill_previous()
@@ -94,6 +100,10 @@ class NexusApp:
         # Create floating widget
         self.widget = FloatingWidget(self.agent)
         self.widget.show()
+
+        # Register hotkey (Ctrl+Alt+N to toggle widget)
+        self.hotkey.register("ctrl+alt+n", self._show_widget)
+        self.hotkey.start()
 
         # Run Qt event loop
         self.app.exec()
