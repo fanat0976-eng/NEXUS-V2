@@ -9,17 +9,21 @@ class Agent:
     def __init__(self, config: Config = None):
         self.config = config or Config()
         self.llm = None
+        self._started = False
         self.memory = Memory()
         self._tools = {}
         self._skills = {}
         self._callbacks = {"on_think": None, "on_response": None, "on_tool": None}
 
     def start(self):
-        """Initialize LLM."""
+        """Initialize LLM (safe to call multiple times)."""
+        if self._started:
+            return
         self.llm = LLM(
             n_ctx=self.config.get("llm.n_ctx", 2048),
             n_threads=self.config.get("llm.n_threads", 8),
         )
+        self._started = True
 
     def on(self, event: str, callback):
         """Register event callback."""
@@ -40,6 +44,9 @@ class Agent:
         # Build context from history
         history = self.memory.get_history(session_id, limit=20)
         messages = [{"role": h["role"], "content": h["content"]} for h in history]
+
+        # Ensure proper role alternation (Gemma requires user/assistant/user/assistant)
+        messages = self._fix_role_alternation(messages)
 
         # Add system prompt
         tools_desc = "\n".join([f"- {name}: {getattr(t, 'description', '')}" for name, t in self._tools.items()])
@@ -84,3 +91,20 @@ Be concise and helpful."""
         if self.llm:
             self.llm.close()
         self.memory.close()
+
+    @staticmethod
+    def _fix_role_alternation(messages: list[dict]) -> list[dict]:
+        """Ensure messages alternate user/assistant (Gemma requirement)."""
+        if not messages:
+            return messages
+        fixed = [messages[0]]
+        for msg in messages[1:]:
+            if msg["role"] == fixed[-1]["role"]:
+                # Merge same-role messages
+                fixed[-1]["content"] += "\n" + msg["content"]
+            else:
+                fixed.append(msg)
+        # Ensure ends with user message (for LLM to respond)
+        if fixed and fixed[-1]["role"] != "user":
+            fixed.append({"role": "user", "content": "Continue."})
+        return fixed

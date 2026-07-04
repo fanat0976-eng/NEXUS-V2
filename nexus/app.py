@@ -46,6 +46,8 @@ class NexusApp:
         self.app.exec()
 
     def _load_model(self):
+        if self.agent._started:
+            return
         try:
             self.agent.start()
             self._update_tray("ready")
