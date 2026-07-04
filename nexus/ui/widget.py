@@ -97,6 +97,11 @@ class FloatingWidget(QWidget):
     def _on_status(self, msg):
         self.status_label.setText(msg)
 
+    def closeEvent(self, event):
+        """Hide instead of close — keep in tray."""
+        event.ignore()
+        self.hide()
+
     # Drag support
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

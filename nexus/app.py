@@ -134,8 +134,12 @@ class NexusApp:
 
     def _show_widget(self):
         if self.widget:
-            self.widget.show()
-            self.widget.activateWindow()
+            if self.widget.isVisible():
+                self.widget.hide()
+            else:
+                self.widget.show()
+                self.widget.activateWindow()
+                self.widget.raise_()
 
     def _show_hud(self):
         if not self.hud:
@@ -145,7 +149,7 @@ class NexusApp:
 
     def _exit(self):
         if self.widget:
-            self.widget.close()
+            self.widget.hide()
         if self.hud:
             self.hud.close()
         self.agent.close()
