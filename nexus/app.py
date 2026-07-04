@@ -1,11 +1,12 @@
-"""NEXUS App — combines agent, widget, HUD, and tray."""
+"""NEXUS App — Qt-only implementation (no pystray)."""
 import os
 import sys
 import signal
 import threading
-import pystray
 from pathlib import Path
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
+from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QFont
+from PyQt6.QtCore import Qt
 from nexus.core.agent import Agent
 from nexus.core.config import Config
 from nexus.tools.file_tools import FileTools
@@ -13,59 +14,51 @@ from nexus.tools.bash_tool import BashTool
 from nexus.tools.system_tool import SystemTool
 from nexus.ui.widget import FloatingWidget
 from nexus.ui.hud import TerminalHUD
-from nexus.ui.tray import create_icon, make_menu
 from nexus.daemon.i18n import t, set_lang
 
 PID_FILE = Path.home() / ".nexus" / "nexus.pid"
 
 
 def kill_previous():
-    """Kill previous NEXUS instance if running."""
     if PID_FILE.exists():
         try:
             old_pid = int(PID_FILE.read_text().strip())
             if old_pid != os.getpid():
                 os.kill(old_pid, signal.SIGTERM)
-                print(f"[*] Killed previous NEXUS (PID {old_pid})")
         except (ProcessLookupError, ValueError):
             pass
         PID_FILE.unlink(missing_ok=True)
 
-    # Kill any hanging python processes with nexus in command line
-    try:
-        import subprocess
-        result = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq python.exe", "/NH"],
-            capture_output=True, text=True, timeout=5
-        )
-        for line in result.stdout.split("\n"):
-            if "python" in line.lower():
-                parts = line.split()
-                if len(parts) >= 2:
-                    pid = parts[1]
-                    try:
-                        check = subprocess.run(
-                            ["wmic", "process", "where", f"ProcessId={pid}", "get", "CommandLine"],
-                            capture_output=True, text=True, timeout=3
-                        )
-                        if "nexus" in check.stdout.lower():
-                            subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=3)
-                            print(f"[*] Killed orphaned NEXUS process {pid}")
-                    except Exception:
-                        pass
-    except Exception:
-        pass
-
 
 def write_pid():
-    """Write current PID to file."""
     PID_FILE.parent.mkdir(parents=True, exist_ok=True)
     PID_FILE.write_text(str(os.getpid()))
 
 
 def cleanup_pid():
-    """Remove PID file on exit."""
     PID_FILE.unlink(missing_ok=True)
+
+
+def create_q_icon(color: str = "#a6e3a1") -> QIcon:
+    """Create tray icon with letter N."""
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    # Rounded rect background
+    painter.setBrush(QColor(color))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawRoundedRect(4, 4, 56, 56, 12, 12)
+
+    # Letter N
+    painter.setPen(QColor("#1e1e2e"))
+    font = QFont("Arial", 28, QFont.Weight.Bold)
+    painter.setFont(font)
+    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "N")
+    painter.end()
+
+    return QIcon(pixmap)
 
 
 class NexusApp:
@@ -81,26 +74,26 @@ class NexusApp:
         self.widget = None
         self.hud = None
         self.tray = None
-        self._tray_state = "ready"
 
     def run(self):
-        # Kill previous instances
         kill_previous()
         write_pid()
 
         # Start LLM in background
         threading.Thread(target=self._load_model, daemon=True).start()
 
-        # Start tray
-        self._start_tray()
-
-        # Start Qt app (blocking)
+        # Start Qt app
         self.app = QApplication(sys.argv)
         self.app.setQuitOnLastWindowClosed(False)
 
+        # Create system tray
+        self._setup_tray()
+
+        # Create floating widget
         self.widget = FloatingWidget(self.agent)
         self.widget.show()
 
+        # Run Qt event loop
         self.app.exec()
 
     def _load_model(self):
@@ -108,49 +101,54 @@ class NexusApp:
             return
         try:
             self.agent.start()
-            self._update_tray("ready")
+            if self.tray:
+                self.tray.setIcon(create_q_icon("#a6e3a1"))
+                self.tray.setToolTip("NEXUS — Ready")
         except Exception as e:
             print(f"NEXUS: {e}")
-            self._update_tray("error")
+            if self.tray:
+                self.tray.setIcon(create_q_icon("#f38ba8"))
+                self.tray.setToolTip(f"NEXUS — Error: {e}")
 
-    def _start_tray(self):
-        def on_show_widget(icon, item):
-            if self.widget:
-                self.widget.show()
-                self.widget.activateWindow()
+    def _setup_tray(self):
+        self.tray = QSystemTrayIcon(create_q_icon("#89b4fa"), self.app)
+        self.tray.setToolTip("NEXUS — Loading...")
 
-        def on_show_hud(icon, item):
-            if not self.hud:
-                self.hud = TerminalHUD(self.agent)
-            self.hud.show()
-            self.hud.activateWindow()
+        menu = QMenu()
+        menu.addAction("NEXUS").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction(t("settings"), self._show_widget)
+        menu.addAction("Terminal", self._show_hud)
+        menu.addSeparator()
+        menu.addAction(t("exit"), self._exit)
 
-        def on_exit(icon, item):
-            icon.stop()
-            if self.widget:
-                self.widget.close()
-            if self.hud:
-                self.hud.close()
-            self.agent.close()
-            cleanup_pid()
-            sys.exit(0)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._on_tray_click)
+        self.tray.show()
 
-        menu = make_menu([
-            pystray.MenuItem("NEXUS", None, enabled=False),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(t("settings"), on_show_widget),
-            pystray.MenuItem("Terminal", on_show_hud),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(t("exit"), on_exit),
-        ])
+    def _on_tray_click(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self._show_widget()
 
-        self.tray = pystray.Icon("NEXUS", icon=create_icon("ready"), title="NEXUS Agent", menu=menu)
-        threading.Thread(target=self.tray.run, daemon=True).start()
+    def _show_widget(self):
+        if self.widget:
+            self.widget.show()
+            self.widget.activateWindow()
 
-    def _update_tray(self, state: str):
-        self._tray_state = state
-        if self.tray:
-            self.tray.icon = create_icon(state)
+    def _show_hud(self):
+        if not self.hud:
+            self.hud = TerminalHUD(self.agent)
+        self.hud.show()
+        self.hud.activateWindow()
+
+    def _exit(self):
+        if self.widget:
+            self.widget.close()
+        if self.hud:
+            self.hud.close()
+        self.agent.close()
+        cleanup_pid()
+        self.app.quit()
 
 
 def main():
