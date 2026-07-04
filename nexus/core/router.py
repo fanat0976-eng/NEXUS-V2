@@ -31,6 +31,8 @@ class ToolRouter:
                 r"(открой|open)\s+(сайт|site|страницу|page|url)\s+(\S+)",
                 r"(открой|open)\s+(https?://\S+)",
                 r"(загрузи|fetch|скачай|download)\s+(страницу|page|контент|content)\s+(\S+)",
+                r"(найди|search|find)\s+(в интернет|in internet|в сети|online|веб|web|google)\s+(.+)",
+                r"(поиск|search|найди)\s+(.+)",
             ],
             "smart_home": [
                 r"(включи|turn on|включить)\s+(свет|light|лампу|lamp|switch)",
