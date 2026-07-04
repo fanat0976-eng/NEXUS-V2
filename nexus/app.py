@@ -24,8 +24,10 @@ def kill_previous():
         try:
             old_pid = int(PID_FILE.read_text().strip())
             if old_pid != os.getpid():
-                os.kill(old_pid, signal.SIGTERM)
-        except (ProcessLookupError, ValueError):
+                import subprocess
+                subprocess.run(["taskkill", "/F", "/PID", str(old_pid)], 
+                             capture_output=True, timeout=3)
+        except (ProcessLookupError, ValueError, Exception):
             pass
         PID_FILE.unlink(missing_ok=True)
 
