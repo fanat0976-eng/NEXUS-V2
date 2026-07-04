@@ -1,0 +1,86 @@
+"""NEXUS Agent — main orchestrator."""
+import time
+from nexus.core.llm import LLM
+from nexus.core.memory import Memory
+from nexus.core.config import Config
+
+
+class Agent:
+    def __init__(self, config: Config = None):
+        self.config = config or Config()
+        self.llm = None
+        self.memory = Memory()
+        self._tools = {}
+        self._skills = {}
+        self._callbacks = {"on_think": None, "on_response": None, "on_tool": None}
+
+    def start(self):
+        """Initialize LLM."""
+        self.llm = LLM(
+            n_ctx=self.config.get("llm.n_ctx", 2048),
+            n_threads=self.config.get("llm.n_threads", 8),
+        )
+
+    def on(self, event: str, callback):
+        """Register event callback."""
+        self._callbacks[event] = callback
+
+    def register_tool(self, name: str, tool):
+        """Register a tool."""
+        self._tools[name] = tool
+
+    def register_skill(self, name: str, skill):
+        """Register a skill."""
+        self._skills[name] = skill
+
+    def chat(self, message: str, session_id: str = "default") -> str:
+        """Process user message and return response."""
+        self.memory.add_message("user", message, session_id)
+
+        # Build context from history
+        history = self.memory.get_history(session_id, limit=20)
+        messages = [{"role": h["role"], "content": h["content"]} for h in history]
+
+        # Add system prompt
+        tools_desc = "\n".join([f"- {name}: {getattr(t, 'description', '')}" for name, t in self._tools.items()])
+        system = f"""You are NEXUS — an AI assistant.
+You help with files, code, system tasks, and smart home.
+Tools available: {tools_desc if tools_desc else 'none'}
+Be concise and helpful."""
+
+        messages.insert(0, {"role": "system", "content": system})
+
+        # Get response
+        if self._callbacks.get("on_think"):
+            self._callbacks["on_think"]()
+
+        response = self.llm.chat(
+            messages,
+            max_tokens=self.config.get("llm.max_tokens", 512),
+            temperature=self.config.get("llm.temperature", 0.7),
+        )
+
+        self.memory.add_message("assistant", response, session_id)
+
+        if self._callbacks.get("on_response"):
+            self._callbacks["on_response"](response)
+
+        return response
+
+    def run_skill(self, skill_name: str, **kwargs) -> dict:
+        """Execute a skill."""
+        if skill_name not in self._skills:
+            return {"error": f"Skill not found: {skill_name}"}
+        return self._skills[skill_name].execute(**kwargs)
+
+    def run_tool(self, tool_name: str, **kwargs) -> dict:
+        """Execute a tool."""
+        if tool_name not in self._tools:
+            return {"error": f"Tool not found: {tool_name}"}
+        return self._tools[tool_name].execute(**kwargs)
+
+    def close(self):
+        """Cleanup."""
+        if self.llm:
+            self.llm.close()
+        self.memory.close()
