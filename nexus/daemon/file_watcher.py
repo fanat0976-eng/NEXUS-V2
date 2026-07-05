@@ -14,17 +14,12 @@ class FileWatcher:
         self.interval = interval
         self._running = False
         self._snapshots: dict[str, float] = {}
-        self._loop = None
+        self._pending_events: list[Event] = []
 
     def start(self):
         self._running = True
         self._take_snapshots()
-        # Try to get running loop, or create one
-        try:
-            self._loop = asyncio.get_running_loop()
-        except RuntimeError:
-            self._loop = None
-        threading.Thread(target=self._watch_loop, daemon=True).start()
+        threading.Thread(target=self._loop, daemon=True).start()
 
     def stop(self):
         self._running = False
@@ -36,17 +31,10 @@ class FileWatcher:
                     if f.is_file():
                         self._snapshots[str(f)] = f.stat().st_mtime
 
-    def _watch_loop(self):
+    def _loop(self):
         while self._running:
             time.sleep(self.interval)
             self._check_changes()
-
-    def _emit_sync(self, event: Event):
-        """Emit event synchronously (for use in threads)."""
-        # Store event for later processing by main loop
-        self._pending_events.append(event)
-
-    _pending_events: list[Event] = []
 
     def _check_changes(self):
         for d in self.watch_dirs:
@@ -70,7 +58,6 @@ class FileWatcher:
 
                 self._snapshots[path] = mtime
 
-            # Check for deleted files
             for path in list(self._snapshots.keys()):
                 if not Path(path).exists():
                     self._pending_events.append(
@@ -79,7 +66,6 @@ class FileWatcher:
                     del self._snapshots[path]
 
     def get_pending_events(self) -> list[Event]:
-        """Get and clear pending events."""
         events = self._pending_events.copy()
         self._pending_events.clear()
         return events

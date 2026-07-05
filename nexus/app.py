@@ -1,4 +1,4 @@
-"""NEXUS App — Qt-only implementation (no pystray)."""
+"""NEXUS V2 App — simple tray with Exit, widget Hub/Mini toggle."""
 import os
 import sys
 import signal
@@ -26,11 +26,11 @@ from nexus.skills.tdd import TDDSkill
 from nexus.skills.review import ReviewSkill
 from nexus.skills.debug import DebugSkill
 from nexus.daemon.file_watcher import FileWatcher
-from nexus.daemon.notifications import notify
+from nexus.daemon.i18n import set_lang
 from nexus.ui.widget import FloatingWidget
 from nexus.ui.hud import TerminalHUD
 from nexus.ui.hotkey import HotkeyManager
-from nexus.daemon.i18n import t, set_lang
+from nexus.core.events import EventBus
 
 PID_FILE = Path.home() / ".nexus" / "nexus.pid"
 
@@ -41,9 +41,8 @@ def kill_previous():
             old_pid = int(PID_FILE.read_text().strip())
             if old_pid != os.getpid():
                 import subprocess
-                subprocess.run(["taskkill", "/F", "/PID", str(old_pid)], 
-                             capture_output=True, timeout=3)
-        except (ProcessLookupError, ValueError, Exception):
+                subprocess.run(["taskkill", "/F", "/PID", str(old_pid)], capture_output=True, timeout=3)
+        except Exception:
             pass
         PID_FILE.unlink(missing_ok=True)
 
@@ -58,24 +57,18 @@ def cleanup_pid():
 
 
 def create_q_icon(color: str = "#a6e3a1") -> QIcon:
-    """Create tray icon with letter N."""
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-    # Rounded rect background
     painter.setBrush(QColor(color))
     painter.setPen(Qt.PenStyle.NoPen)
     painter.drawRoundedRect(4, 4, 56, 56, 12, 12)
-
-    # Letter N
     painter.setPen(QColor("#1e1e2e"))
     font = QFont("Arial", 28, QFont.Weight.Bold)
     painter.setFont(font)
     painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "N")
     painter.end()
-
     return QIcon(pixmap)
 
 
@@ -97,7 +90,6 @@ class NexusApp:
         self.agent.register_tool("focuz", FocuZTool())
         self.agent.register_tool("daemon", DaemonTool())
 
-        # Register skills
         self.agent.register_skill("brainstorm", BrainstormSkill())
         self.agent.register_skill("plan", PlanSkill())
         self.agent.register_skill("tdd", TDDSkill())
@@ -108,6 +100,8 @@ class NexusApp:
         self.hud = None
         self.tray = None
         self.hotkey = HotkeyManager()
+        self.bus = EventBus()
+        self._widget_mode = "mini"  # mini or hub
 
     def run(self):
         kill_previous()
@@ -116,8 +110,9 @@ class NexusApp:
         # Start LLM in background
         threading.Thread(target=self._load_model, daemon=True).start()
 
-        # Start file watcher daemon
+        # Start file watcher
         self.file_watcher = FileWatcher(
+            bus=self.bus,
             watch_dirs=[str(Path.home() / "Desktop"), str(Path.home() / "Documents")]
         )
         self.file_watcher.start()
@@ -126,15 +121,15 @@ class NexusApp:
         self.app = QApplication(sys.argv)
         self.app.setQuitOnLastWindowClosed(False)
 
-        # Create system tray
+        # Create system tray (only Exit)
         self._setup_tray()
 
-        # Create floating widget
-        self.widget = FloatingWidget(self.agent)
+        # Create floating widget (mini mode)
+        self.widget = FloatingWidget(self.agent, mode="mini")
         self.widget.show()
 
-        # Register hotkey (Ctrl+Alt+N to toggle widget)
-        self.hotkey.register("ctrl+alt+n", self._show_widget)
+        # Register hotkey to toggle Hub/Mini
+        self.hotkey.register("ctrl+alt+n", self._toggle_mode)
         self.hotkey.start()
 
         # Run Qt event loop
@@ -159,41 +154,41 @@ class NexusApp:
         self.tray.setToolTip("NEXUS — Loading...")
 
         menu = QMenu()
-        menu.addAction("NEXUS").setEnabled(False)
-        menu.addSeparator()
-        menu.addAction(t("settings"), self._show_widget)
-        menu.addAction("Terminal", self._show_hud)
-        menu.addSeparator()
-        menu.addAction(t("exit"), self._exit)
+        exit_action = menu.addAction("Exit")
+        exit_action.triggered.connect(self._exit)
 
         self.tray.setContextMenu(menu)
-        self.tray.activated.connect(self._on_tray_click)
         self.tray.show()
 
-    def _on_tray_click(self, reason):
-        if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            self._show_widget()
-
-    def _show_widget(self):
-        if self.widget:
-            if self.widget.isVisible():
+    def _toggle_mode(self):
+        """Toggle between mini (chat) and hub (full terminal)."""
+        if self._widget_mode == "mini":
+            # Switch to hub
+            if self.widget:
                 self.widget.hide()
-            else:
-                self.widget.show()
-                self.widget.activateWindow()
-                self.widget.raise_()
-
-    def _show_hud(self):
-        if not self.hud:
-            self.hud = TerminalHUD(self.agent)
-        self.hud.show()
-        self.hud.activateWindow()
+            self.hub = TerminalHUD(self.agent)
+            self.hub.show()
+            self.hub.activateWindow()
+            self.hub.raise_()
+            self._widget_mode = "hub"
+        else:
+            # Switch to mini
+            if self.hub:
+                self.hub.hide()
+            if not self.widget:
+                self.widget = FloatingWidget(self.agent, mode="mini")
+            self.widget.show()
+            self.widget.activateWindow()
+            self.widget.raise_()
+            self._widget_mode = "mini"
 
     def _exit(self):
         if self.widget:
             self.widget.hide()
         if self.hud:
             self.hud.close()
+        if hasattr(self, 'hub') and self.hub:
+            self.hub.close()
         if hasattr(self, 'file_watcher'):
             self.file_watcher.stop()
         self.agent.close()
