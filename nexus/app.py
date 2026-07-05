@@ -14,6 +14,10 @@ from nexus.tools.bash_tool import BashTool
 from nexus.tools.system_tool import SystemTool
 from nexus.tools.browser_tool import BrowserTool
 from nexus.tools.smart_home import SmartHomeTool
+from nexus.tools.clipboard_tool import ClipboardTool
+from nexus.tools.screenshot_tool import ScreenshotTool
+from nexus.tools.network_tool import NetworkTool
+from nexus.tools.datetime_tool import DateTimeTool
 from nexus.ui.widget import FloatingWidget
 from nexus.ui.hud import TerminalHUD
 from nexus.ui.hotkey import HotkeyManager
@@ -77,6 +81,10 @@ class NexusApp:
         self.agent.register_tool("system", SystemTool())
         self.agent.register_tool("browser", BrowserTool())
         self.agent.register_tool("smart_home", SmartHomeTool())
+        self.agent.register_tool("clipboard", ClipboardTool())
+        self.agent.register_tool("screenshot", ScreenshotTool())
+        self.agent.register_tool("network", NetworkTool())
+        self.agent.register_tool("datetime", DateTimeTool())
 
         self.widget = None
         self.hud = None

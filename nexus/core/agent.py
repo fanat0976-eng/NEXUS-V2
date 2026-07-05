@@ -162,6 +162,79 @@ class Agent:
             }
         })
 
+        # Clipboard tools
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "clipboard_copy",
+                "description": "Copy text to clipboard",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string", "description": "Text to copy"}
+                    },
+                    "required": ["text"]
+                }
+            }
+        })
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "clipboard_paste",
+                "description": "Get text from clipboard",
+                "parameters": {"type": "object", "properties": {}}
+            }
+        })
+
+        # Screenshot tool
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "screenshot",
+                "description": "Take a screenshot and save to file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "File path to save (optional)"}
+                    }
+                }
+            }
+        })
+
+        # Network tools
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "network_ip",
+                "description": "Get local IP address and hostname",
+                "parameters": {"type": "object", "properties": {}}
+            }
+        })
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "network_ping",
+                "description": "Ping a host",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "host": {"type": "string", "description": "Host to ping"}
+                    },
+                    "required": ["host"]
+                }
+            }
+        })
+
+        # DateTime tool
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "datetime_now",
+                "description": "Get current date and time",
+                "parameters": {"type": "object", "properties": {}}
+            }
+        })
+
         return tool_defs
 
     def _execute_tool_call(self, tool_call: dict) -> str:
@@ -187,9 +260,20 @@ class Agent:
             elif name == "browser_open":
                 result = self._tools["browser"].execute(action="open", url=args.get("url", ""))
             elif name == "browser_search":
-                # Search via browser - open Google search
                 query = args.get("query", "")
                 result = self._tools["browser"].execute(action="open", url=f"https://www.google.com/search?q={query}")
+            elif name == "clipboard_copy":
+                result = self._tools["clipboard"].execute(action="copy", text=args.get("text", ""))
+            elif name == "clipboard_paste":
+                result = self._tools["clipboard"].execute(action="paste")
+            elif name == "screenshot":
+                result = self._tools["screenshot"].execute(path=args.get("path", ""))
+            elif name == "network_ip":
+                result = self._tools["network"].execute(action="ip")
+            elif name == "network_ping":
+                result = self._tools["network"].execute(action="ping", host=args.get("host", "8.8.8.8"))
+            elif name == "datetime_now":
+                result = self._tools["datetime"].execute(action="now")
             else:
                 return f"Unknown tool: {name}"
 
