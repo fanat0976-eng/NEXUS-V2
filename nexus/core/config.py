@@ -10,10 +10,10 @@ DEFAULT_CONFIG = {
     },
     "llm": {
         "model_path": "auto",
-        "n_ctx": 2048,
+        "n_ctx": 4096,
         "n_threads": 8,
         "temperature": 0.7,
-        "max_tokens": 512,
+        "max_tokens": 1024,
     },
     "ui": {
         "theme": "catppuccin",

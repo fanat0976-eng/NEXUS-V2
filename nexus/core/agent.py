@@ -251,6 +251,22 @@ class Agent:
             }
         })
 
+        # Daemon monitoring tool
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "daemon_monitor",
+                "description": "System monitoring: start/stop monitor, get stats, get alerts, list processes",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["start", "stop", "stats", "alerts", "processes"], "description": "Monitor action"}
+                    },
+                    "required": ["action"]
+                }
+            }
+        })
+
         return tool_defs
 
     def _execute_tool_call(self, tool_call: dict) -> str:
@@ -292,6 +308,8 @@ class Agent:
                 result = self._tools["datetime"].execute(action="now")
             elif name == "focuz_timer":
                 result = self._tools["focuz"].execute(action=args.get("action", "status"))
+            elif name == "daemon_monitor":
+                result = self._tools["daemon"].execute(action=args.get("action", "stats"))
             else:
                 return f"Unknown tool: {name}"
 

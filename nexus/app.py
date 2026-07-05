@@ -19,6 +19,14 @@ from nexus.tools.screenshot_tool import ScreenshotTool
 from nexus.tools.network_tool import NetworkTool
 from nexus.tools.datetime_tool import DateTimeTool
 from nexus.tools.focuz_tool import FocuZTool
+from nexus.tools.daemon_tool import DaemonTool
+from nexus.skills.brainstorm import BrainstormSkill
+from nexus.skills.plan import PlanSkill
+from nexus.skills.tdd import TDDSkill
+from nexus.skills.review import ReviewSkill
+from nexus.skills.debug import DebugSkill
+from nexus.daemon.file_watcher import FileWatcher
+from nexus.daemon.notifications import notify
 from nexus.ui.widget import FloatingWidget
 from nexus.ui.hud import TerminalHUD
 from nexus.ui.hotkey import HotkeyManager
@@ -87,6 +95,14 @@ class NexusApp:
         self.agent.register_tool("network", NetworkTool())
         self.agent.register_tool("datetime", DateTimeTool())
         self.agent.register_tool("focuz", FocuZTool())
+        self.agent.register_tool("daemon", DaemonTool())
+
+        # Register skills
+        self.agent.register_skill("brainstorm", BrainstormSkill())
+        self.agent.register_skill("plan", PlanSkill())
+        self.agent.register_skill("tdd", TDDSkill())
+        self.agent.register_skill("review", ReviewSkill())
+        self.agent.register_skill("debug", DebugSkill())
 
         self.widget = None
         self.hud = None
@@ -99,6 +115,12 @@ class NexusApp:
 
         # Start LLM in background
         threading.Thread(target=self._load_model, daemon=True).start()
+
+        # Start file watcher daemon
+        self.file_watcher = FileWatcher(
+            watch_dirs=[str(Path.home() / "Desktop"), str(Path.home() / "Documents")]
+        )
+        self.file_watcher.start()
 
         # Start Qt app
         self.app = QApplication(sys.argv)
@@ -172,6 +194,8 @@ class NexusApp:
             self.widget.hide()
         if self.hud:
             self.hud.close()
+        if hasattr(self, 'file_watcher'):
+            self.file_watcher.stop()
         self.agent.close()
         cleanup_pid()
         self.app.quit()
