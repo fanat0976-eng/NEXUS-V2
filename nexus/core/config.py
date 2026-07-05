@@ -10,7 +10,7 @@ DEFAULT_CONFIG = {
     },
     "llm": {
         "model_path": "auto",
-        "n_ctx": 4096,
+        "n_ctx": 8192,
         "n_threads": 8,
         "temperature": 0.7,
         "max_tokens": 1024,
