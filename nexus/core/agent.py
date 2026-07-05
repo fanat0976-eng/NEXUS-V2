@@ -1,9 +1,10 @@
-"""NEXUS Agent — main orchestrator."""
+"""NEXUS V2 Agent — Qwen2.5 with function calling."""
+import json
+import re
 import time
 from nexus.core.llm import LLM
 from nexus.core.memory import Memory
 from nexus.core.config import Config
-from nexus.core.router import ToolRouter
 
 
 class Agent:
@@ -15,141 +16,329 @@ class Agent:
         self._tools = {}
         self._skills = {}
         self._callbacks = {"on_think": None, "on_response": None, "on_tool": None}
-        self._router = None
 
     def start(self):
-        """Initialize LLM (safe to call multiple times)."""
         if self._started:
             return
         self.llm = LLM(
-            n_ctx=self.config.get("llm.n_ctx", 2048),
+            n_ctx=self.config.get("llm.n_ctx", 4096),
             n_threads=self.config.get("llm.n_threads", 8),
         )
         self._started = True
 
     def on(self, event: str, callback):
-        """Register event callback."""
         self._callbacks[event] = callback
 
     def register_tool(self, name: str, tool):
-        """Register a tool."""
         self._tools[name] = tool
-        self._router = ToolRouter(self._tools)  # Rebuild router
 
     def register_skill(self, name: str, skill):
-        """Register a skill."""
         self._skills[name] = skill
 
+    def _build_tool_definitions(self) -> list[dict]:
+        """Build OpenAI-format tool definitions from registered tools."""
+        tool_defs = []
+
+        # File tools
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "file_read",
+                "description": "Read file contents",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "File path to read"}
+                    },
+                    "required": ["path"]
+                }
+            }
+        })
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "file_write",
+                "description": "Write content to file (creates directories if needed)",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "File path to write"},
+                        "content": {"type": "string", "description": "Content to write"}
+                    },
+                    "required": ["path", "content"]
+                }
+            }
+        })
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "file_list",
+                "description": "List files and directories",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "Directory path (default: current)"}
+                    }
+                }
+            }
+        })
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "file_search",
+                "description": "Search for files by pattern",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "Directory to search in"},
+                        "pattern": {"type": "string", "description": "Glob pattern (e.g. *.py)"}
+                    },
+                    "required": ["path", "pattern"]
+                }
+            }
+        })
+
+        # Bash tool
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "bash",
+                "description": "Execute shell command",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "command": {"type": "string", "description": "Command to execute"}
+                    },
+                    "required": ["command"]
+                }
+            }
+        })
+
+        # System tools
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "system_info",
+                "description": "Get system information (CPU, RAM, disk)",
+                "parameters": {"type": "object", "properties": {}}
+            }
+        })
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "system_processes",
+                "description": "List top processes by CPU usage",
+                "parameters": {"type": "object", "properties": {}}
+            }
+        })
+
+        # Browser tools
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "browser_open",
+                "description": "Open URL in default browser",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string", "description": "URL to open"}
+                    },
+                    "required": ["url"]
+                }
+            }
+        })
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "browser_search",
+                "description": "Search the web and return results",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Search query"}
+                    },
+                    "required": ["query"]
+                }
+            }
+        })
+
+        return tool_defs
+
+    def _execute_tool_call(self, tool_call: dict) -> str:
+        """Execute a tool call from LLM response."""
+        name = tool_call.get("name", "")
+        args = tool_call.get("arguments", {})
+
+        try:
+            if name == "file_read":
+                result = self._tools["file"].execute(action="read", path=args.get("path", ""))
+            elif name == "file_write":
+                result = self._tools["file"].execute(action="write", path=args.get("path", ""), content=args.get("content", ""))
+            elif name == "file_list":
+                result = self._tools["file"].execute(action="list", path=args.get("path", "."))
+            elif name == "file_search":
+                result = self._tools["file"].execute(action="search", path=args.get("path", "."), pattern=args.get("pattern", "*"))
+            elif name == "bash":
+                result = self._tools["bash"].execute(command=args.get("command", ""))
+            elif name == "system_info":
+                result = self._tools["system"].execute(action="info")
+            elif name == "system_processes":
+                result = self._tools["system"].execute(action="processes")
+            elif name == "browser_open":
+                result = self._tools["browser"].execute(action="open", url=args.get("url", ""))
+            elif name == "browser_search":
+                # Search via browser - open Google search
+                query = args.get("query", "")
+                result = self._tools["browser"].execute(action="open", url=f"https://www.google.com/search?q={query}")
+            else:
+                return f"Unknown tool: {name}"
+
+            # Format result
+            if result.get("status") == "ok":
+                if "content" in result:
+                    return result["content"][:500]
+                if "items" in result:
+                    items = result["items"]
+                    lines = [f"  {'D' if i.get('is_dir') else 'F'} {i['name']}" for i in items[:15]]
+                    return f"Found {len(items)} items:\n" + "\n".join(lines)
+                if "stdout" in result:
+                    return result["stdout"][:500] or "(empty output)"
+                if "processes" in result:
+                    lines = [f"  {p['name']}: CPU {p.get('cpu_percent', 0)}%" for p in result["processes"][:10]]
+                    return "Processes:\n" + "\n".join(lines)
+                return result.get("message", "Done")
+            return f"Error: {result.get('error', 'Unknown')}"
+
+        except Exception as e:
+            return f"Tool error: {e}"
+
     def chat(self, message: str, session_id: str = "default") -> str:
-        """Process user message and return response."""
+        """Process user message with function calling."""
         self.memory.add_message("user", message, session_id)
 
-        # Try tool routing first (for small models that can't do function calling)
-        if self._router:
-            route = self._router.route(message)
-            if route:
-                tool_name, params = route
-                if self._callbacks.get("on_tool"):
-                    self._callbacks["on_tool"](tool_name, params)
-
-                # Handle file write with content from user message
-                if tool_name == "file" and params.get("action") == "write" and not params.get("content"):
-                    # Try to extract content from the message
-                    content_match = message.split("содержимое")[-1].strip() if "содержимое" in message else ""
-                    if content_match:
-                        params["content"] = content_match
-                    else:
-                        params["content"] = f"Created by NEXUS for: {message[:50]}"
-
-                result = self.run_tool(tool_name, **params)
-
-                # Format response
-                if result.get("status") == "ok":
-                    if "content" in result:
-                        response = f"[{tool_name}] {result['content'][:200]}"
-                    elif "items" in result:
-                        items = result["items"]
-                        response = f"[{tool_name}] Найдено {len(items)} элементов:\n"
-                        for item in items[:10]:
-                            prefix = "📁" if item.get("is_dir") else "📄"
-                            response += f"  {prefix} {item['name']}\n"
-                    elif "stdout" in result:
-                        response = f"[{tool_name}] {result['stdout'][:200]}"
-                    elif "processes" in result:
-                        procs = result["processes"]
-                        response = f"[{tool_name}] Топ процессов:\n"
-                        for p in procs[:5]:
-                            response += f"  {p['name']}: CPU {p.get('cpu_percent', 0)}%\n"
-                    else:
-                        response = f"[{tool_name}] {result.get('message', 'Выполнено')}"
-                else:
-                    response = f"[{tool_name}] Ошибка: {result.get('error', 'Unknown')}"
-
-                self.memory.add_message("assistant", response, session_id)
-                if self._callbacks.get("on_response"):
-                    self._callbacks["on_response"](response)
-                return response
-
-        # Fall back to LLM
+        # Build context
         history = self.memory.get_history(session_id, limit=20)
         messages = [{"role": h["role"], "content": h["content"]} for h in history]
         messages = self._fix_role_alternation(messages)
 
-        tools_desc = "\n".join([f"- {name}: {getattr(t, 'description', '')}" for name, t in self._tools.items()])
-        system = f"""You are NEXUS — an AI assistant.
-You help with files, code, system tasks, and smart home.
-Tools available: {tools_desc if tools_desc else 'none'}
-Be concise and helpful."""
+        # System prompt
+        system = """You are NEXUS — an AI assistant with access to tools.
 
+You MUST use tools when the user asks you to:
+- Read/write/list/search files → use file_read, file_write, file_list, file_search
+- Run commands → use bash
+- Get system info → use system_info or system_processes
+- Open websites → use browser_open
+- Search the web → use browser_search
+
+Always use the appropriate tool. Do NOT just describe what to do — actually do it using the tools.
+
+When you need to use a tool, respond with a JSON block like:
+```json
+{"tool": "tool_name", "args": {"param": "value"}}
+```
+
+After receiving tool results, provide a summary to the user."""
         messages.insert(0, {"role": "system", "content": system})
+
+        # Build tool definitions
+        tool_defs = self._build_tool_definitions()
 
         if self._callbacks.get("on_think"):
             self._callbacks["on_think"]()
 
+        # Call LLM with tools
         response = self.llm.chat(
             messages,
-            max_tokens=self.config.get("llm.max_tokens", 512),
+            max_tokens=self.config.get("llm.max_tokens", 1024),
             temperature=self.config.get("llm.temperature", 0.7),
+            tools=tool_defs,
         )
 
-        self.memory.add_message("assistant", response, session_id)
+        # Check for tool calls in response
+        content = response.get("content", "")
+        tool_calls = response.get("tool_calls", [])
+
+        # Parse tool calls from text if not in structured format
+        if not tool_calls and content:
+            # Try ```json format first (most common)
+            json_match = re.search(r'```json\s*(.*?)\s*```', content, re.DOTALL)
+            if json_match:
+                try:
+                    parsed = json.loads(json_match.group(1))
+                    if "tool" in parsed:
+                        tool_calls.append({"name": parsed["tool"], "arguments": parsed.get("args", {})})
+                except json.JSONDecodeError:
+                    pass
+
+            # Try <tool_call> format
+            if not tool_calls:
+                tool_call_matches = re.findall(r'<tool_call>\s*(.*?)\s*</tool_call>', content, re.DOTALL)
+                for tc_str in tool_call_matches:
+                    try:
+                        parsed = json.loads(tc_str)
+                        if "tool" in parsed:
+                            tool_calls.append({"name": parsed["tool"], "arguments": parsed.get("args", {})})
+                    except json.JSONDecodeError:
+                        tool_match = re.search(r'"tool"\s*:\s*"([^"]+)"', tc_str)
+                        if tool_match:
+                            tool_calls.append({"name": tool_match.group(1), "arguments": {}})
+
+        # Execute tool calls
+        if tool_calls:
+            print(f"[DEBUG] Found {len(tool_calls)} tool calls: {tool_calls}")
+            tool_results = []
+            for tc in tool_calls:
+                if self._callbacks.get("on_tool"):
+                    self._callbacks["on_tool"](tc["name"], tc.get("arguments", {}))
+                result = self._execute_tool_call(tc)
+                tool_results.append(f"[{tc['name']}] {result}")
+
+            # Feed results back to LLM for summary
+            messages.append({"role": "assistant", "content": content})
+            messages.append({"role": "user", "content": "Tool results:\n" + "\n".join(tool_results) + "\n\nSummarize these results for the user."})
+
+            summary_response = self.llm.chat(
+                messages,
+                max_tokens=512,
+                temperature=0.7,
+            )
+            final_response = summary_response.get("content", content)
+        else:
+            final_response = content
+
+        self.memory.add_message("assistant", final_response, session_id)
 
         if self._callbacks.get("on_response"):
-            self._callbacks["on_response"](response)
+            self._callbacks["on_response"](final_response)
 
-        return response
+        return final_response
 
     def run_skill(self, skill_name: str, **kwargs) -> dict:
-        """Execute a skill."""
         if skill_name not in self._skills:
             return {"error": f"Skill not found: {skill_name}"}
         return self._skills[skill_name].execute(**kwargs)
 
     def run_tool(self, tool_name: str, **kwargs) -> dict:
-        """Execute a tool."""
         if tool_name not in self._tools:
             return {"error": f"Tool not found: {tool_name}"}
         return self._tools[tool_name].execute(**kwargs)
 
     def close(self):
-        """Cleanup."""
         if self.llm:
             self.llm.close()
         self.memory.close()
 
     @staticmethod
     def _fix_role_alternation(messages: list[dict]) -> list[dict]:
-        """Ensure messages alternate user/assistant (Gemma requirement)."""
         if not messages:
             return messages
         fixed = [messages[0]]
         for msg in messages[1:]:
             if msg["role"] == fixed[-1]["role"]:
-                # Merge same-role messages
                 fixed[-1]["content"] += "\n" + msg["content"]
             else:
                 fixed.append(msg)
-        # Ensure ends with user message (for LLM to respond)
         if fixed and fixed[-1]["role"] != "user":
             fixed.append({"role": "user", "content": "Continue."})
         return fixed

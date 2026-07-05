@@ -7,8 +7,10 @@ class BashTool:
 
     def execute(self, command: str = "", timeout: int = 30) -> dict:
         try:
+            # Use PowerShell with UTF-8 encoding for proper Cyrillic support
             result = subprocess.run(
-                command, shell=True, capture_output=True, text=True, timeout=timeout
+                ["powershell", "-NoProfile", "-Command", f"chcp 65001 >$null; {command}"],
+                capture_output=True, text=True, timeout=timeout, encoding="utf-8"
             )
             return {
                 "status": "ok",
