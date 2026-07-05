@@ -235,6 +235,22 @@ class Agent:
             }
         })
 
+        # FocuZ timer tool
+        tool_defs.append({
+            "type": "function",
+            "function": {
+                "name": "focuz_timer",
+                "description": "Pomodoro timer: start, pause, resume, stop, status. Use for focus/productivity.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["start", "pause", "resume", "stop", "status"], "description": "Timer action"}
+                    },
+                    "required": ["action"]
+                }
+            }
+        })
+
         return tool_defs
 
     def _execute_tool_call(self, tool_call: dict) -> str:
@@ -274,6 +290,8 @@ class Agent:
                 result = self._tools["network"].execute(action="ping", host=args.get("host", "8.8.8.8"))
             elif name == "datetime_now":
                 result = self._tools["datetime"].execute(action="now")
+            elif name == "focuz_timer":
+                result = self._tools["focuz"].execute(action=args.get("action", "status"))
             else:
                 return f"Unknown tool: {name}"
 

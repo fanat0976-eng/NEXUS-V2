@@ -18,6 +18,7 @@ from nexus.tools.clipboard_tool import ClipboardTool
 from nexus.tools.screenshot_tool import ScreenshotTool
 from nexus.tools.network_tool import NetworkTool
 from nexus.tools.datetime_tool import DateTimeTool
+from nexus.tools.focuz_tool import FocuZTool
 from nexus.ui.widget import FloatingWidget
 from nexus.ui.hud import TerminalHUD
 from nexus.ui.hotkey import HotkeyManager
@@ -85,6 +86,7 @@ class NexusApp:
         self.agent.register_tool("screenshot", ScreenshotTool())
         self.agent.register_tool("network", NetworkTool())
         self.agent.register_tool("datetime", DateTimeTool())
+        self.agent.register_tool("focuz", FocuZTool())
 
         self.widget = None
         self.hud = None
