@@ -6,3 +6,7 @@ __pycache__/
 models/*.gguf
 *.db
 config.json
+nexus.pid
+.coverage
+test_*.py
+*.spec
